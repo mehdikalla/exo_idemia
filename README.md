@@ -67,7 +67,7 @@ python main.py --mode preprocess
 Entraîne le modèle choisi en compensant le déséquilibre des classes (14 % de classe `0`, 86 % de classe `1`). L'option `--preload_ram` charge les images en mémoire pour accélérer l'entraînement sur GPU.
 ```bash
 python main.py --mode train --model baseline --epochs 25 --batch_size 128 --preload_ram
-python main.py --mode train --model improved --epochs 15 --batch_size 128 --lr 5e-4 --preload_ram
+python main.py --mode train --model improved --epochs 18 --batch_size 128 --lr 3e-4 --preload_ram
 ```
 * Sorties : poids (`results/[model]/weights/`), courbes et graphiques (`plots/`), logs (`logs/`)
 

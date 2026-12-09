@@ -1,4 +1,5 @@
 import os
+import math
 import json
 import time
 import numpy as np
@@ -85,6 +86,29 @@ def _make_grad_scaler(enabled):
     return tc.cuda.amp.GradScaler(enabled=enabled)
 
 
+def _build_optimizer_groups(model, lr, weight_decay):
+    """
+    Construit les groupes de paramètres AdamW en excluant les biais et couches
+    de normalisation du weight decay (et en appliquant un LR par étage pour improved).
+    """
+    if hasattr(model, "get_parameter_groups"):
+        return model.get_parameter_groups(base_lr=lr, weight_decay=weight_decay)
+
+    decay, no_decay = [], []
+    for name, param in model.named_parameters():
+        if param.ndim < 2 or name.endswith(".bias") or name == "bias":
+            no_decay.append(param)
+        else:
+            decay.append(param)
+
+    groupes = []
+    if decay:
+        groupes.append({"params": decay, "lr": lr, "weight_decay": weight_decay})
+    if no_decay:
+        groupes.append({"params": no_decay, "lr": lr, "weight_decay": 0.0})
+    return groupes
+
+
 def export_predictions(probs, threshold, output_path):
     """
     Applique le seuil de décision, écrit le fichier predictions.txt (10 130 lignes, 0 ou 1)
@@ -154,20 +178,9 @@ class Network:
         if hasattr(self.model, "set_dataset_stats"):
             self.model.set_dataset_stats(self.norm_mean, self.norm_std)
 
-        # Pour le modèle improved (transfer learning), on ajuste 10x plus doucement ConvNeXt-Tiny
-        if model_name == "improved":
-            head_params = [p for n, p in self.model.named_parameters() if not n.startswith("backbone.")]
-            self.optimizer = tc.optim.AdamW(
-                [
-                    {"params": self.model.backbone.parameters(), "lr": self.lr * 0.1},
-                    {"params": head_params, "lr": self.lr},
-                ],
-                weight_decay=self.weight_decay,
-            )
-        else:
-            self.optimizer = tc.optim.AdamW(
-                self.model.parameters(), lr=self.lr, weight_decay=self.weight_decay
-            )
+        # Construction d'AdamW sans weight decay sur les biais/normalisations (et LR par étage sur improved)
+        param_groups = _build_optimizer_groups(self.model, self.lr, self.weight_decay)
+        self.optimizer = tc.optim.AdamW(param_groups)
         self.scheduler = None
         self.criterion = None
 
@@ -229,23 +242,28 @@ class Network:
         label_smoothing=0.06,
         use_mixup=True,
         mixup_alpha=0.2,
-        freeze_epochs=1,
+        freeze_epochs=2,
         patience=5,
     ):
         """
         Lance l'entraînement et la validation sur num_epochs époques.
 
-        Mesures anti-overfitting intégrées :
+        Mesures anti-overfitting et stabilité intégrées :
         - label_smoothing (0.06) : évite de mémoriser les erreurs de labels du train.
         - Mixup léger (50 % des batchs) : régularise les frontières sans casser l'alignement.
-        - freeze_epochs : gèle le backbone pré-entraîné au début pour caler la tête.
+        - Dégel progressif en 3 phases (improved) : tête seule -> Stage 4 -> réseau complet
+          avec taux d'apprentissage par étage et étages gelés maintenus en mode eval.
         - Early Stopping (patience) : arrête l'entraînement si la note val ne progresse plus.
         """
         use_amp, amp_dtype, use_scaler = _amp_config(self.device)
         scaler = _make_grad_scaler(True) if use_scaler else None
 
-        self.scheduler = tc.optim.lr_scheduler.CosineAnnealingLR(
-            self.optimizer, T_max=max(num_epochs, 1), eta_min=self.lr * 1e-2
+        # Décroissance cosinus proportionnelle à chaque groupe de LR (de 100 % jusqu'à 1 %)
+        total_steps = max(num_epochs, 1)
+        min_ratio = 0.01
+        self.scheduler = tc.optim.lr_scheduler.LambdaLR(
+            self.optimizer,
+            lr_lambda=lambda ep: min_ratio + 0.5 * (1.0 - min_ratio) * (1.0 + math.cos(math.pi * min(ep, total_steps) / total_steps)),
         )
 
         logs = {
@@ -258,13 +276,27 @@ class Network:
         }
 
         nb_params = sum(p.numel() for p in self.model.parameters())
-        res_str = "112x112 (transfer ConvNeXt-Tiny)" if self.model_name == "improved" else "56x56"
+        res_str = "112x112 (ConvNeXt-Tiny multi-échelle)" if self.model_name == "improved" else "56x56"
         print(f"Modèle : {self.model_name} ({self.model.__class__.__name__}) | {nb_params/1e6:.2f} M paramètres | entrée {res_str}")
 
-        peut_geler = hasattr(self.model, "freeze_backbone") and freeze_epochs > 0 and num_epochs > 1
-        if peut_geler:
-            self.model.freeze_backbone()
-            print(f"--- Phase 1 : backbone gelé pendant {freeze_epochs} époque(s) ---")
+        # Planification du dégel progressif pour le modèle improved
+        degel_progressif = hasattr(self.model, "set_unfreeze_phase") and freeze_epochs > 0 and num_epochs > 1
+        phase1_end = 0
+        phase2_end = 0
+        if degel_progressif:
+            phase1_end = min(freeze_epochs, max(num_epochs - 2, 1))
+            if num_epochs >= phase1_end + 4:
+                stage4_epochs = 2
+            elif num_epochs >= phase1_end + 2:
+                stage4_epochs = 1
+            else:
+                stage4_epochs = 0
+            phase2_end = phase1_end + stage4_epochs
+
+            self.model.set_unfreeze_phase(1)
+            print(f"--- Phase 1 (époques 1 à {phase1_end}) : backbone gelé (tête seule, lr={self.lr:.1e}) ---")
+        elif hasattr(self.model, "set_unfreeze_phase"):
+            self.model.set_unfreeze_phase(3)
 
         epochs_sans_gain = 0
 
@@ -273,9 +305,20 @@ class Network:
             print(f"--- Epoch {epoch}/{num_epochs} ---")
             t0 = time.perf_counter()
 
-            if peut_geler and epoch == freeze_epochs + 1:
-                self.model.unfreeze_backbone()
-                print(f"--- Phase 2 : dégel complet du backbone (lr = {self.lr * 0.1:.1e}) ---")
+            if degel_progressif:
+                if phase2_end > phase1_end and epoch == phase1_end + 1:
+                    self.model.set_unfreeze_phase(2)
+                    print(
+                        f"--- Phase 2 (époques {phase1_end + 1} à {phase2_end}) : "
+                        f"dégel du Stage 4 + tête (lr stage4={self.lr / 10.0:.1e}) ---"
+                    )
+                elif epoch == phase2_end + 1:
+                    self.model.set_unfreeze_phase(3)
+                    epochs_sans_gain = 0
+                    print(
+                        f"--- Phase 3 (époques {phase2_end + 1} à {num_epochs}) : "
+                        f"dégel complet avec LR par étage ({self.lr / 300.0:.1e} -> {self.lr:.1e}) ---"
+                    )
 
             # ------- TRAIN -------
             self.model.train()
@@ -382,7 +425,7 @@ class Network:
                 print("  --> Nouveau meilleur modèle retenu")
             else:
                 epochs_sans_gain += 1
-                if patience > 0 and epochs_sans_gain >= patience and epoch > freeze_epochs:
+                if patience > 0 and epochs_sans_gain >= patience and epoch > phase2_end:
                     print(f"  [Early Stopping] Aucune amélioration depuis {patience} époques, arrêt.")
                     break
 
