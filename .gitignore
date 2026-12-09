@@ -1,0 +1,33 @@
+# Fichiers générés par les expériences
+results/predictions/*
+results/visualization/*
+
+# Données confidentielles / fichiers lourds (ne jamais versionner)
+dataset/raw/*
+dataset/data/*
+*.raw
+label_train.txt
+label_test.txt
+predictions.txt
+prediction.txt
+Classification_exercice.pdf
+
+# Caches Python et artefacts d'outils
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environnements virtuels et scripts cluster/GPU
+dl_env/
+.venv/
+venv/
+*.slurm
+
+# Conserver la structure des dossiers dans Git
+!dataset/raw/.gitkeep
+!dataset/data/.gitkeep
+!results/predictions/.gitkeep
+!results/visualization/.gitkeep
