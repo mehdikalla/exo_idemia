@@ -3,28 +3,28 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torchvision import models
 
-from .blocks import FC_Block, Res_Block
+from .blocks import FC_Block
 
 
-# Classe principale du modèle improved (Transfer Learning ResNet-18 + Res_Block + Embedding)
+# Classe principale du modèle improved (Transfer Learning ConvNeXt-Tiny + Embedding 128D)
 class ResNN_model(nn.Module):
     def __init__(
         self,
         embedding_dim=128,
-        dropout_prob=0.3,
+        dropout_prob=0.4,
         pretrained=True,
         dataset_mean=(0.578065, 0.436659, 0.367519),
         dataset_std=(0.281006, 0.242673, 0.231165),
     ):
         """
-        Modèle amélioré combinant Transfer Learning, bloc résiduel maison et embedding :
+        Modèle amélioré combinant ConvNeXt-Tiny pré-entraîné sur ImageNet et embedding 128D :
 
-        - Utilise les mêmes images 56x56 que la baseline en entrée.
+        - Reçoit les mêmes images 56x56 que la baseline en entrée.
         - Réadapte automatiquement les couleurs vers ImageNet et agrandit l'image en 112x112.
-        - Passe dans ResNet-18 pré-entraîné sur ImageNet (carte 512 x 4 x 4).
-        - Affine ces cartes avec notre Res_Block multi-échelles (512 -> 256 canaux).
-        - Garde une grille spatiale 2x2 (haut vs bas du visage), puis projette en un
-          vecteur d'embedding de dimension 128 normalisé à 1 avant la décision finale.
+        - Extrait 768 caractéristiques avec ConvNeXt-Tiny (qui intègre nativement LayerNorm
+          et Stochastic Depth pour limiter le sur-apprentissage).
+        - Projette vers un embedding léger de dimension 128 normalisé à la norme 1 avant
+          la décision finale par FC_Block.
         """
         super().__init__()
         self.embedding_dim = embedding_dim
@@ -35,21 +35,21 @@ class ResNN_model(nn.Module):
         self.register_buffer("im_mean", tc.tensor((0.485, 0.456, 0.406), dtype=tc.float32).view(1, 3, 1, 1))
         self.register_buffer("im_std", tc.tensor((0.229, 0.224, 0.225), dtype=tc.float32).view(1, 3, 1, 1))
 
-        # Tronc convolutif ResNet-18 pré-entraîné (sans avgpool ni fc pour garder la grille 4x4)
-        weights = models.ResNet18_Weights.DEFAULT if pretrained else None
-        resnet = models.resnet18(weights=weights)
-        self.backbone = nn.Sequential(*list(resnet.children())[:-2])
+        # Chargement de ConvNeXt-Tiny pré-entraîné (sortie : vecteur de 768 valeurs normalisé)
+        weights = models.ConvNeXt_Tiny_Weights.DEFAULT if pretrained else None
+        net = models.convnext_tiny(weights=weights)
+        self.backbone = nn.Sequential(
+            net.features,
+            net.avgpool,
+            net.classifier[0],  # LayerNorm2d(768)
+            nn.Flatten(1),
+        )
 
-        # Raffinement résiduel multi-échelles via notre Res_Block (conserve la grille 4x4)
-        self.res_head = Res_Block(512, 256, kernel_sizes=(1, 3), pool_size=1, dropout_prob=0.20)
-
-        # Pooling spatial 2x2 pour distinguer le haut du visage (chapeau/yeux) du bas (barbe)
-        self.spatial_pool = nn.AdaptiveAvgPool2d((2, 2))
-
-        # Projection vers l'espace d'embedding de dimension 128
+        # Tête légère vers l'espace d'embedding (évite de sur-apprendre sur le bruit de labels)
+        self.head_dropout = nn.Dropout(dropout_prob)
         self.embedding_proj = nn.Sequential(
-            nn.Linear(256 * 2 * 2, embedding_dim, bias=False),
-            nn.BatchNorm1d(embedding_dim),
+            nn.Linear(768, embedding_dim, bias=False),
+            nn.LayerNorm(embedding_dim),
         )
 
         # Facteur d'échelle apprenable pour contraster les scores après normalisation L2
@@ -57,6 +57,20 @@ class ResNN_model(nn.Module):
 
         # Tête de classification finale à partir de l'embedding
         self.fc = FC_Block([embedding_dim, 64, 1], dropout_prob=dropout_prob)
+
+    def freeze_backbone(self):
+        """
+        Gèle le backbone ConvNeXt-Tiny pour entraîner d'abord la tête (époque de chauffe).
+        """
+        for param in self.backbone.parameters():
+            param.requires_grad = False
+
+    def unfreeze_backbone(self):
+        """
+        Dégèle l'ensemble du backbone pour affiner les filtres sur nos images de visages.
+        """
+        for param in self.backbone.parameters():
+            param.requires_grad = True
 
     def set_dataset_stats(self, mean, std):
         """
@@ -80,12 +94,10 @@ class ResNN_model(nn.Module):
         Extrait le vecteur d'embedding normalisé (norme L2 = 1) de dimension 128.
         """
         x = self._prepare_input(x)
-        x = self.backbone(x)
-        x = self.res_head(x)
-        x = self.spatial_pool(x)
-        x = x.view(x.size(0), -1)
-        emb = self.embedding_proj(x)
-        return F.normalize(emb, p=2, dim=1)
+        feat = self.backbone(x)
+        emb = self.embedding_proj(self.head_dropout(feat))
+        # Normalisation L2 effectuée en float32 pour éviter tout underflow/NaN en demi-précision FP16
+        return F.normalize(emb.float(), p=2, dim=1)
 
     def forward(self, x):
         emb = self.get_embedding(x)

@@ -1,7 +1,6 @@
 import os
 import json
 import time
-import copy
 import numpy as np
 import torch as tc
 import torch.nn as nn
@@ -52,6 +51,8 @@ class BinaryFocalLoss(nn.Module):
         self.gamma = float(gamma)
 
     def forward(self, logits, targets):
+        logits = logits.float()
+        targets = targets.float()
         bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
         probs = tc.sigmoid(logits)
         pt = targets * probs + (1.0 - targets) * (1.0 - probs)
@@ -153,12 +154,12 @@ class Network:
         if hasattr(self.model, "set_dataset_stats"):
             self.model.set_dataset_stats(self.norm_mean, self.norm_std)
 
-        # Pour le modèle improved (transfer learning), on ajuste plus doucement ResNet-18 pré-entraîné
+        # Pour le modèle improved (transfer learning), on ajuste 10x plus doucement ConvNeXt-Tiny
         if model_name == "improved":
             head_params = [p for n, p in self.model.named_parameters() if not n.startswith("backbone.")]
             self.optimizer = tc.optim.AdamW(
                 [
-                    {"params": self.model.backbone.parameters(), "lr": self.lr * 0.2},
+                    {"params": self.model.backbone.parameters(), "lr": self.lr * 0.1},
                     {"params": head_params, "lr": self.lr},
                 ],
                 weight_decay=self.weight_decay,
@@ -222,15 +223,26 @@ class Network:
         eff_pos_weight = 1.0 if use_weighted_sampler else self.stats["pos_weight"]
         self.criterion = self._build_criterion(eff_pos_weight)
 
-    def train(self, num_epochs, label_smoothing=0.02):
+    def train(
+        self,
+        num_epochs,
+        label_smoothing=0.06,
+        use_mixup=True,
+        mixup_alpha=0.2,
+        freeze_epochs=1,
+        patience=5,
+    ):
         """
         Lance l'entraînement et la validation sur num_epochs époques.
 
-        À chaque époque, on conserve les poids offrant la meilleure note perf.sh
-        sur le jeu de validation.
+        Mesures anti-overfitting intégrées :
+        - label_smoothing (0.06) : évite de mémoriser les erreurs de labels du train.
+        - Mixup léger (50 % des batchs) : régularise les frontières sans casser l'alignement.
+        - freeze_epochs : gèle le backbone pré-entraîné au début pour caler la tête.
+        - Early Stopping (patience) : arrête l'entraînement si la note val ne progresse plus.
         """
         use_amp, amp_dtype, use_scaler = _amp_config(self.device)
-        scaler = _make_grad_scaler(use_scaler)
+        scaler = _make_grad_scaler(True) if use_scaler else None
 
         self.scheduler = tc.optim.lr_scheduler.CosineAnnealingLR(
             self.optimizer, T_max=max(num_epochs, 1), eta_min=self.lr * 1e-2
@@ -246,13 +258,24 @@ class Network:
         }
 
         nb_params = sum(p.numel() for p in self.model.parameters())
-        res_str = "112x112 (transfer ResNet-18)" if self.model_name == "improved" else "56x56"
+        res_str = "112x112 (transfer ConvNeXt-Tiny)" if self.model_name == "improved" else "56x56"
         print(f"Modèle : {self.model_name} ({self.model.__class__.__name__}) | {nb_params/1e6:.2f} M paramètres | entrée {res_str}")
+
+        peut_geler = hasattr(self.model, "freeze_backbone") and freeze_epochs > 0 and num_epochs > 1
+        if peut_geler:
+            self.model.freeze_backbone()
+            print(f"--- Phase 1 : backbone gelé pendant {freeze_epochs} époque(s) ---")
+
+        epochs_sans_gain = 0
 
         for epoch in range(1, num_epochs + 1):
             print("--------------------------------")
             print(f"--- Epoch {epoch}/{num_epochs} ---")
             t0 = time.perf_counter()
+
+            if peut_geler and epoch == freeze_epochs + 1:
+                self.model.unfreeze_backbone()
+                print(f"--- Phase 2 : dégel complet du backbone (lr = {self.lr * 0.1:.1e}) ---")
 
             # ------- TRAIN -------
             self.model.train()
@@ -264,18 +287,25 @@ class Network:
                 inputs = inputs.to(self.device, non_blocking=True)
                 labels = labels.to(self.device, non_blocking=True)
 
-                # Lissage très léger des labels (0 -> 0.01, 1 -> 0.99) contre le sur-apprentissage
+                # Lissage des labels pour limiter la sur-confiance sur les cas bruités
                 if label_smoothing > 0.0:
                     targets = labels * (1.0 - label_smoothing) + 0.5 * label_smoothing
                 else:
                     targets = labels
 
+                # Mixup léger sur 50 % des batchs : empêche de mémoriser par cœur le train
+                if use_mixup and mixup_alpha > 0.0 and np.random.rand() < 0.5:
+                    lam = float(np.random.beta(mixup_alpha, mixup_alpha))
+                    perm = tc.randperm(inputs.size(0), device=self.device)
+                    inputs = lam * inputs + (1.0 - lam) * inputs[perm]
+                    targets = lam * targets + (1.0 - lam) * targets[perm]
+
                 self.optimizer.zero_grad(set_to_none=True)
                 with tc.amp.autocast(device_type=self.device, dtype=amp_dtype, enabled=use_amp):
                     logits = self.model(inputs)
-                    loss = self.criterion(logits, targets)
+                loss = self.criterion(logits.float(), targets.float())
 
-                if scaler.is_enabled():
+                if scaler is not None:
                     scaler.scale(loss).backward()
                     scaler.unscale_(self.optimizer)
                     tc.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=2.0)
@@ -308,13 +338,14 @@ class Network:
 
                     with tc.amp.autocast(device_type=self.device, dtype=amp_dtype, enabled=use_amp):
                         logits = self.model(inputs)
-                        loss = self.criterion(logits, labels_dev)
-                        probs = tc.sigmoid(logits)
+                    logits_f32 = logits.float()
+                    loss = self.criterion(logits_f32, labels_dev.float())
+                    probs = tc.sigmoid(logits_f32)
 
                     bs = inputs.size(0)
                     val_somme_loss += float(loss.item()) * bs
                     val_nb += bs
-                    val_probs_list.append(probs.float().cpu().numpy())
+                    val_probs_list.append(probs.cpu().numpy())
                     val_true_list.append(labels.numpy().astype(np.int64))
 
             val_loss = val_somme_loss / max(val_nb, 1)
@@ -338,14 +369,22 @@ class Network:
                 f"ROC-AUC : {metrics['roc_auc']:.4f}"
             )
 
-            # On garde en mémoire les meilleurs poids selon la note officielle
+            # On garde en mémoire (sur CPU pour économiser la VRAM) les meilleurs poids selon la note officielle
             if metrics["note"] > self.best_note:
                 self.best_note = metrics["note"]
                 self.best_threshold = metrics["threshold"]
-                self.best_state_dict = copy.deepcopy(self.model.state_dict())
+                self.best_state_dict = {
+                    k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()
+                }
                 self.val_probs = val_probs
                 self.val_true = val_true
+                epochs_sans_gain = 0
                 print("  --> Nouveau meilleur modèle retenu")
+            else:
+                epochs_sans_gain += 1
+                if patience > 0 and epochs_sans_gain >= patience and epoch > freeze_epochs:
+                    print(f"  [Early Stopping] Aucune amélioration depuis {patience} époques, arrêt.")
+                    break
 
         if self.best_state_dict is not None:
             self.model.load_state_dict(self.best_state_dict)
@@ -377,13 +416,13 @@ class Network:
 
                 inputs = inputs.to(self.device, non_blocking=True)
                 with tc.amp.autocast(device_type=self.device, dtype=amp_dtype, enabled=use_amp):
-                    probs = tc.sigmoid(self.model(inputs))
+                    probs = tc.sigmoid(self.model(inputs).float())
                     if use_tta:
                         inputs_miroir = tc.flip(inputs, dims=[-1])
-                        probs_miroir = tc.sigmoid(self.model(inputs_miroir))
+                        probs_miroir = tc.sigmoid(self.model(inputs_miroir).float())
                         probs = 0.5 * (probs + probs_miroir)
 
-                probs_list.append(probs.float().cpu().numpy())
+                probs_list.append(probs.cpu().numpy())
 
         probs_arr = np.concatenate(probs_list)
         targets_arr = np.concatenate(targets_list).astype(np.int64) if avec_labels else None

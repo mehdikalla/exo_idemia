@@ -6,7 +6,7 @@ Ce projet implémente un pipeline PyTorch pour classer des images de visages (`5
 ## Modèles disponibles
 
 - **`baseline` (`CNN_model`)** : réseau convolutif simple entraîné de zéro, qui sert de score de référence.
-- **`improved` (`ResNN_model`)** : combine un réseau `ResNet-18` déjà pré-entraîné sur ImageNet (*transfer learning*), un bloc résiduel maison (`Res_Block`) et un vecteur résumé de 128 valeurs (*embedding*) avant de décider de la classe.
+- **`improved` (`ResNN_model`)** : combine un réseau `ConvNeXt-Tiny` pré-entraîné sur ImageNet (*transfer learning*) et un vecteur résumé de 128 valeurs (*embedding*) avant de décider de la classe.
 
 ## Structure du projet
 
