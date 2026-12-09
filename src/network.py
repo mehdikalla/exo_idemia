@@ -40,6 +40,28 @@ from src.utils.visualization import (
 )
 
 
+class WeightedBCELoss(nn.Module):
+    """
+    BCE pondérée symétrique : applique le poids de classe (pos_weight pour la classe 1,
+    1.0 pour la classe 0) sur l'ensemble de la perte de chaque image.
+
+    Contrairement à BCEWithLogitsLoss(pos_weight), cette formulation reste parfaitement
+    symétrique quand on utilise du label smoothing ou du Mixup (pas de plafond sur p).
+    """
+
+    def __init__(self, pos_weight=1.0):
+        super().__init__()
+        self.pos_weight = float(pos_weight)
+
+    def forward(self, logits, targets, sample_weights=None):
+        logits = logits.float()
+        targets = targets.float()
+        bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+        if sample_weights is None:
+            sample_weights = targets * self.pos_weight + (1.0 - targets) * 1.0
+        return (sample_weights.float() * bce).mean()
+
+
 class BinaryFocalLoss(nn.Module):
     """
     Focal Loss binaire pondérée : diminue l'importance des images faciles et concentre
@@ -51,15 +73,16 @@ class BinaryFocalLoss(nn.Module):
         self.pos_weight = float(pos_weight)
         self.gamma = float(gamma)
 
-    def forward(self, logits, targets):
+    def forward(self, logits, targets, sample_weights=None):
         logits = logits.float()
         targets = targets.float()
         bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
         probs = tc.sigmoid(logits)
         pt = targets * probs + (1.0 - targets) * (1.0 - probs)
         focal = (1.0 - pt).pow(self.gamma)
-        poids = targets * self.pos_weight + (1.0 - targets) * 1.0
-        return (poids * focal * bce).mean()
+        if sample_weights is None:
+            sample_weights = targets * self.pos_weight + (1.0 - targets) * 1.0
+        return (sample_weights.float() * focal * bce).mean()
 
 
 def _amp_config(device):
@@ -183,6 +206,7 @@ class Network:
         self.optimizer = tc.optim.AdamW(param_groups)
         self.scheduler = None
         self.criterion = None
+        self.eff_pos_weight = 1.0
 
         # Stockage des DataLoaders et des meilleurs résultats de validation
         self.train_loader = None
@@ -195,15 +219,20 @@ class Network:
         self.best_state_dict = None
 
     def _build_criterion(self, pos_weight):
+        self.eff_pos_weight = float(pos_weight)
         if self.loss_name == "weighted_bce":
-            # pos_weight = N_0 / N_1 ≈ 0.1586 : rééquilibre les deux classes dans la loss
-            pw = tc.tensor([pos_weight], dtype=tc.float32, device=self.device)
-            return nn.BCEWithLogitsLoss(pos_weight=pw)
+            # pos_weight = N_0 / N_1 ≈ 0.1586 : rééquilibre symétriquement les deux classes
+            return WeightedBCELoss(pos_weight=pos_weight)
         if self.loss_name == "bce":
             return nn.BCEWithLogitsLoss()
         if self.loss_name == "focal":
             return BinaryFocalLoss(pos_weight=pos_weight, gamma=2.0)
         raise ValueError(f"Loss inconnue : {self.loss_name}")
+
+    def _compute_loss(self, logits, targets, sample_weights=None):
+        if isinstance(self.criterion, (WeightedBCELoss, BinaryFocalLoss)):
+            return self.criterion(logits.float(), targets.float(), sample_weights=sample_weights)
+        return self.criterion(logits.float(), targets.float())
 
     def create_loaders(
         self,
@@ -239,17 +268,17 @@ class Network:
     def train(
         self,
         num_epochs,
-        label_smoothing=0.06,
+        label_smoothing=0.02,
         use_mixup=True,
         mixup_alpha=0.2,
-        freeze_epochs=2,
+        freeze_epochs=1,
         patience=5,
     ):
         """
         Lance l'entraînement et la validation sur num_epochs époques.
 
         Mesures anti-overfitting et stabilité intégrées :
-        - label_smoothing (0.06) : évite de mémoriser les erreurs de labels du train.
+        - label_smoothing (0.02) : limite la sur-confiance sur les labels bruités sans biaiser la loss.
         - Mixup léger (50 % des batchs) : régularise les frontières sans casser l'alignement.
         - Dégel progressif en 3 phases (improved) : tête seule -> Stage 4 -> réseau complet
           avec taux d'apprentissage par étage et étages gelés maintenus en mode eval.
@@ -310,14 +339,14 @@ class Network:
                     self.model.set_unfreeze_phase(2)
                     print(
                         f"--- Phase 2 (époques {phase1_end + 1} à {phase2_end}) : "
-                        f"dégel du Stage 4 + tête (lr stage4={self.lr / 10.0:.1e}) ---"
+                        f"dégel du Stage 4 + tête (lr stage4={self.lr / 3.0:.1e}) ---"
                     )
                 elif epoch == phase2_end + 1:
                     self.model.set_unfreeze_phase(3)
                     epochs_sans_gain = 0
                     print(
                         f"--- Phase 3 (époques {phase2_end + 1} à {num_epochs}) : "
-                        f"dégel complet avec LR par étage ({self.lr / 300.0:.1e} -> {self.lr:.1e}) ---"
+                        f"dégel complet avec LR par étage ({self.lr / 30.0:.1e} -> {self.lr:.1e}) ---"
                     )
 
             # ------- TRAIN -------
@@ -330,7 +359,10 @@ class Network:
                 inputs = inputs.to(self.device, non_blocking=True)
                 labels = labels.to(self.device, non_blocking=True)
 
-                # Lissage des labels pour limiter la sur-confiance sur les cas bruités
+                # Poids calculé sur les vrais labels (avant lissage) pour préserver la symétrie des classes
+                sample_weights = labels * self.eff_pos_weight + (1.0 - labels) * 1.0
+
+                # Lissage léger des labels pour limiter la sur-confiance sur les cas bruités
                 if label_smoothing > 0.0:
                     targets = labels * (1.0 - label_smoothing) + 0.5 * label_smoothing
                 else:
@@ -342,11 +374,12 @@ class Network:
                     perm = tc.randperm(inputs.size(0), device=self.device)
                     inputs = lam * inputs + (1.0 - lam) * inputs[perm]
                     targets = lam * targets + (1.0 - lam) * targets[perm]
+                    sample_weights = lam * sample_weights + (1.0 - lam) * sample_weights[perm]
 
                 self.optimizer.zero_grad(set_to_none=True)
                 with tc.amp.autocast(device_type=self.device, dtype=amp_dtype, enabled=use_amp):
                     logits = self.model(inputs)
-                loss = self.criterion(logits.float(), targets.float())
+                loss = self._compute_loss(logits, targets, sample_weights=sample_weights)
 
                 if scaler is not None:
                     scaler.scale(loss).backward()
@@ -382,7 +415,7 @@ class Network:
                     with tc.amp.autocast(device_type=self.device, dtype=amp_dtype, enabled=use_amp):
                         logits = self.model(inputs)
                     logits_f32 = logits.float()
-                    loss = self.criterion(logits_f32, labels_dev.float())
+                    loss = self._compute_loss(logits_f32, labels_dev.float())
                     probs = tc.sigmoid(logits_f32)
 
                     bs = inputs.size(0)

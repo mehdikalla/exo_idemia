@@ -119,14 +119,14 @@ class ResNN_model(nn.Module):
         """
         Construit des groupes de paramètres pour AdamW avec :
         - Un taux d'apprentissage croissant du début du réseau vers la tête :
-          Stage 1 (base/300), Stage 2 (base/100), Stage 3 (base/30), Stage 4 (base/10), Tête (base).
+          Stage 1 (base/30), Stage 2 (base/15), Stage 3 (base/6), Stage 4 (base/3), Tête (base).
         - Aucun weight decay sur les biais, les couches de normalisation et layer_scale.
         """
         lr_par_groupe = {
-            "stage1": base_lr / 300.0,
-            "stage2": base_lr / 100.0,
-            "stage3": base_lr / 30.0,
-            "stage4": base_lr / 10.0,
+            "stage1": base_lr / 30.0,
+            "stage2": base_lr / 15.0,
+            "stage3": base_lr / 6.0,
+            "stage4": base_lr / 3.0,
             "head": base_lr,
         }
         buckets = {k: {"decay": [], "no_decay": []} for k in lr_par_groupe}
