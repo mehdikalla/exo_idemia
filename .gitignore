@@ -1,6 +1,9 @@
 # Fichiers générés par les expériences
+results/baseline/
+results/improved/
 results/predictions/*
 results/visualization/*
+results/runs/
 
 # Données confidentielles / fichiers lourds (ne jamais versionner)
 dataset/raw/*
