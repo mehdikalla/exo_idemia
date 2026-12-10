@@ -1,3 +1,10 @@
+"""
+src/models/resnn_model.py — Architecture du modèle amélioré (improved).
+
+Définit ResNN_model : transfer learning sur ConvNeXt-Tiny pré-entraîné (ImageNet) avec
+extraction), projection vers un embedding 128D, dégel progressif en 3 phases et taux d'apprentissage adaptés par étage.
+"""
+
 import torch as tc
 import torch.nn as nn
 import torch.nn.functional as F

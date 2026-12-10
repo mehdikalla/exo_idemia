@@ -1,3 +1,10 @@
+"""
+src/models/blocks.py — Briques élémentaires réutilisables des réseaux de neurones.
+
+Regroupe Conv_Block (double convolution + BatchNorm + MaxPool + Dropout),
+Res_Block (bloc résiduel multi-échelles) et FC_Block (couches entièrement connectées).
+"""
+
 import torch as tc
 import torch.nn as nn
 import torch.nn.functional as F

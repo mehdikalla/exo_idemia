@@ -1,3 +1,11 @@
+"""
+src/utils/visualization.py — Génération des graphiques de suivi et de diagnostic.
+
+Produit les courbes de perte (échelle fixe [0, 0.15]) et de note perf.sh, la courbe
+de sensibilité au seuil, la matrice de confusion, les courbes ROC / Précision-Rappel,
+la planche des pires erreurs et la projection 2D (PCA) des embeddings 128D.
+"""
+
 import os
 import matplotlib
 matplotlib.use("Agg")  # Rendu sans fenêtre graphique (compatible serveur GPU / Vast.ai)

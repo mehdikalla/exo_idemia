@@ -1,3 +1,11 @@
+"""
+debug.py — Inspection visuelle et contrôle rapide des fichiers binaires bruts (.raw).
+
+Génère 4 planches d'images dans results/visualization/ pour vérifier l'ordre des canaux
+couleur (RGB vs BGR), comparer visuellement les classes 0 et 1, localiser les zones
+discriminantes du visage et contrôler le cadrage de db_test.raw.
+"""
+
 import os
 import matplotlib
 matplotlib.use("Agg")  # Compatible avec un serveur sans écran (ex. Vast.ai)

@@ -1,3 +1,11 @@
+"""
+dataset/preprocessing.py — Vérification et préparation du jeu de données brut.
+
+Lit les fichiers binaires .raw sans saturer la RAM (memmap), regroupe les doublons
+exacts par empreinte MD5 pour éviter toute fuite entre train et validation, construit
+un découpage stratifié 90/10 et calcule les statistiques RGB sur le train uniquement.
+"""
+
 import os
 import json
 import hashlib

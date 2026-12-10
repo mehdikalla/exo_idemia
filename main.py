@@ -1,3 +1,13 @@
+"""
+main.py — Point d'entrée principal du projet de classification de visages (Idemia).
+
+Centralise les 4 étapes de la pipeline en ligne de commande :
+- preprocess : vérification des fichiers bruts, doublons et découpage train/val (90/10).
+- train      : entraînement du modèle choisi (baseline ou improved), logs et courbes.
+- eval       : évaluation sur la validation, calibration du seuil HTER et graphiques.
+- predict    : génération et vérification du fichier final results/predictions/predictions.txt.
+"""
+
 import os
 import random
 import argparse

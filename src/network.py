@@ -1,3 +1,10 @@
+"""
+src/network.py — Orchestration de l'entraînement, de l'évaluation et de l'inférence.
+
+Contient la fonction de perte pondérée symétrique (WeightedBCELoss), l'export vérifié
+des prédictions et la classe Network qui pilote les modèles baseline et improved.
+"""
+
 import os
 import math
 import json

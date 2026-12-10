@@ -1,3 +1,11 @@
+"""
+src/utils/metrics.py — Métriques d'évaluation, calibration du seuil et journalisation.
+
+Implémente le calcul exact de la HTER et de la note officielle perf.sh, la recherche
+du seuil optimal sur validation, les métriques complémentaires (ROC-AUC, PR-AUC, EER,
+F1), l'écriture des logs et la vérification directe via le script bash perf.sh.
+"""
+
 import os
 import subprocess
 import tempfile

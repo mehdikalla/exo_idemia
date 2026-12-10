@@ -1,3 +1,11 @@
+"""
+dataset/data_loader.py — Dataset PyTorch, augmentations d'images et DataLoaders.
+
+Définit FaceDataset (lecture disque memmap ou préchargement en RAM), les augmentations
+douces adaptées aux visages centrés 56x56, ainsi que les DataLoaders d'entraînement,
+de validation et de test.
+"""
+
 import numpy as np
 import torch as tc
 from PIL import Image

@@ -1,3 +1,10 @@
+"""
+src/models/cnn_model.py — Architecture du modèle de référence (baseline).
+
+Définit CNN_model, un réseau convolutif léger à 4 étages entraîné de zéro directement
+sur les images 56x56x3 pour établir un score de référence propre et rapide.
+"""
+
 import torch.nn as nn
 from .blocks import Conv_Block, FC_Block
 
