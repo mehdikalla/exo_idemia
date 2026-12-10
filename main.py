@@ -154,12 +154,16 @@ def main():
             patience=args.patience,
         )
 
-        # Sauvegarde des courbes et des logs
+        # Sauvegarde des courbes d'entraînement (axe vertical [0, 0.15] fixe pour la loss) et des logs
         plot_loss_curve(logs["train_loss"], logs["val_loss"], save_path=PLOT_LOSS_PATH)
         plot_metrics_curve(
-            metrics={"Val Note (seuil optimal)": logs["val_note"], "Val Note (seuil 0.5)": logs["val_note_05"]},
-            metric_name="Note perf.sh / 100",
+            metrics={
+                "Validation (seuil optimal calibré)": logs["val_note"],
+                "Validation (seuil fixe 0.50)": logs["val_note_05"],
+            },
+            metric_name="Note officielle perf.sh (/ 100)",
             save_path=PLOT_NOTE_PATH,
+            title="Évolution de la note perf.sh sur la validation",
         )
         save_logs(logs, file_path=LOGS_FILE_PATH)
 

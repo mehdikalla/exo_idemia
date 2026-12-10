@@ -47,11 +47,11 @@ def visualize_rgb_vs_bgr(train_images, save_dir):
 
     fig, axes = plt.subplots(2, 1, figsize=(10, 5.5))
     axes[0].imshow(grille_rgb)
-    axes[0].set_title("Lecture en RGB (couleurs naturelles)")
+    axes[0].set_title("Lecture en RGB — couleurs naturelles (format retenu)")
     axes[0].axis("off")
 
     axes[1].imshow(grille_bgr)
-    axes[1].set_title("Lecture en BGR (teinte bleue -> mauvais ordre)")
+    axes[1].set_title("Lecture en BGR — canaux rouge et bleu inversés (teinte bleutée incorrecte)")
     axes[1].axis("off")
 
     plt.tight_layout()
@@ -114,17 +114,17 @@ def visualize_spatial_diff(train_images, labels, save_dir, chunk_size=4096):
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 4))
     axes[0].imshow(np.clip(moyenne0, 0, 255).astype(np.uint8))
-    axes[0].set_title("Visage moyen - Classe 0")
+    axes[0].set_title("Visage moyen — Classe 0 (accessoire / barbe)")
     axes[0].axis("off")
 
     axes[1].imshow(np.clip(moyenne1, 0, 255).astype(np.uint8))
-    axes[1].set_title("Visage moyen - Classe 1")
+    axes[1].set_title("Visage moyen — Classe 1 (visage dégagé)")
     axes[1].axis("off")
 
     im = axes[2].imshow(diff, cmap="inferno")
-    axes[2].set_title("Différence |Classe 1 - Classe 0|")
+    axes[2].set_title("Zones discriminantes |Classe 1 - Classe 0|")
     axes[2].axis("off")
-    plt.colorbar(im, ax=axes[2], fraction=0.046, pad=0.04)
+    plt.colorbar(im, ax=axes[2], fraction=0.046, pad=0.04, label="Écart moyen d'intensité (0–255)")
 
     plt.tight_layout()
     save_path = os.path.join(save_dir, "sanity_spatial_diff.png")
@@ -140,7 +140,7 @@ def visualize_test_samples(test_images, save_dir):
     grille = make_grid(np.array(test_images[:40], copy=True), rows=5, cols=8)
     plt.figure(figsize=(10, 6.5))
     plt.imshow(grille)
-    plt.title(f"Échantillon db_test.raw ({len(test_images)} images)")
+    plt.title(f"Aperçu du jeu de test db_test.raw ({len(test_images)} images, sans labels)")
     plt.axis("off")
     plt.tight_layout()
     save_path = os.path.join(save_dir, "sanity_test_samples.png")

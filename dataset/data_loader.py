@@ -190,6 +190,7 @@ def get_dataloaders(
         shuffle = False
 
     persistent = num_workers > 0
+    # drop_last=True évite un dernier mini-batch trop petit qui déstabiliserait BatchNorm
     train_loader = DataLoader(
         train_set,
         batch_size=batch_size,
@@ -235,7 +236,8 @@ def get_eval_loader(indices, labels, mean, std, batch_size=128, num_workers=4, p
 
 def get_test_loader(mean, std, batch_size=128, num_workers=4, pin_memory=True):
     """
-    Crée le DataLoader ordonné sur les 10 130 images de db_test.raw.
+    Crée le DataLoader ordonné (shuffle=False) sur les 10 130 images de db_test.raw
+    afin que la ligne i de predictions.txt corresponde exactement à l'image i.
     """
     test_idx = np.arange(NB_TEST, dtype=np.int64)
     test_tf = build_transforms(mean, std, is_train=False)

@@ -39,11 +39,16 @@ idemia_kalla/
 
 ## Installation
 
-**1. Environnement Python**
+**1. Environnement virtuel Python (`venv`)**
+
+Créer puis activer l'environnement virtuel `dl_env`, et installer les dépendances :
 ```bash
-source dl_env/bin/activate
+python3 -m venv dl_env
+source dl_env/bin/activate      # Sous Windows : dl_env\Scripts\activate
+pip install --upgrade pip
 pip install -r requirements.txt
 ```
+*(Pour quitter l'environnement virtuel à la fin : `deactivate`.)*
 
 **2. Données**
 Placer les fichiers fournis dans `dataset/raw/` :

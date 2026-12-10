@@ -8,6 +8,7 @@ results/runs/
 # Données confidentielles / fichiers lourds (ne jamais versionner)
 dataset/raw/*
 dataset/data/*
+old_results/
 *.raw
 label_train.txt
 label_test.txt

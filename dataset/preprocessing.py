@@ -131,6 +131,7 @@ def compute_mean_std(images, indices, chunk_size=4096):
 
         bloc = images[debut:fin][masque]
         somme += bloc.sum(axis=(0, 1, 2), dtype=np.int64)
+        # Conversion en uint16 avant la mise au carré pour éviter tout dépassement sur 8 bits (255^2 = 65025)
         bloc_u16 = bloc.astype(np.uint16)
         somme_carres += (bloc_u16 * bloc_u16).sum(axis=(0, 1, 2), dtype=np.int64)
         nb_pixels += bloc.shape[0] * IMG_HEIGHT * IMG_WIDTH
@@ -205,9 +206,8 @@ def preprocess_dataset(val_ratio=0.1, seed=42):
     print(f"Moyenne RGB    : {mean_rgb}")
     print(f"Écart-type RGB : {std_rgb}")
 
-    # Dans PyTorch, pos_weight pondère la classe 1 dans BCEWithLogitsLoss.
-    # Comme la classe 1 est majoritaire (86,3 %), on lui applique un poids N_0 / N_1 ≈ 0.1586 < 1
-    # afin que les deux classes pèsent autant dans la fonction de perte.
+    # pos_weight pondère la classe 1 (majoritaire, 86,3 %) par N_0 / N_1 ≈ 0.1586 < 1
+    # afin que la classe 0 et la classe 1 pèsent exactement 50 / 50 dans WeightedBCELoss.
     pos_weight = float(tr_c0 / max(tr_c1, 1))
 
     stats = {
