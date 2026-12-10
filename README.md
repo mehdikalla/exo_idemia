@@ -1,7 +1,7 @@
-# Deep Learning Project : Face Classification (Idemia)
+# Deep Learning Exercise (Idemia)
 ### KALLA Mehdi
 
-Ce projet implémente un pipeline PyTorch pour classer des images de visages (`56×56`, couleur) en deux classes (`0` ou `1`). L'objectif est de maximiser la note du script officiel `perf.sh`, calculée à partir de la moyenne des erreurs sur chaque classe.
+Ce projet implémente un pipeline PyTorch pour classer des images de visages (`56×56`, couleur) en deux classes (`0` ou `1`). L'objectif est de maximiser la note donnée calculée à partir de la moyenne des erreurs sur chaque classe.
 
 ## Modèles disponibles
 
@@ -71,12 +71,11 @@ python main.py --mode preprocess
 **2. Entraînement (`train`)**
 Entraîne le modèle choisi en compensant le déséquilibre des classes (14 % de classe `0`, 86 % de classe `1`). L'option `--preload_ram` charge les images en mémoire pour accélérer l'entraînement sur GPU.
 ```bash
-python main.py --mode train --model baseline --epochs 25 --batch_size 128 --preload_ram
-python main.py --mode train --model improved --epochs 18 --batch_size 128 --lr 2e-4 --preload_ram
+python main.py --mode train --model baseline --epochs 11 --batch_size 128 --preload_ram
+python main.py --mode train --model improved --epochs 11 --batch_size 128 --lr 2e-4 --preload_ram
 ```
 * Sorties : poids (`results/[model]/weights/`), courbes et graphiques (`plots/`), logs (`logs/`)
 
-*(Pour vérifier rapidement le code sur CPU avant de louer un GPU, ajouter `--fast_dev_run --epochs 1`.)*
 
 **3. Évaluation (`eval`)**
 Évalue le modèle sur le jeu de validation, calcule la note officielle `perf.sh`, règle automatiquement le meilleur seuil de décision et génère les graphiques d'analyse (matrice de confusion, courbes ROC/PR, pires erreurs et projection PCA des embeddings).
